@@ -86,8 +86,8 @@ const getRank = xp => RANKS.find(r => xp >= r.min) || RANKS[RANKS.length - 1];
 const getLevel = xp => Math.floor(xp / 100) + 1;
 const getLevelPct = xp => ((xp % 100) / 100) * 100;
 const todayStr = () => new Date().toISOString().slice(0, 10);
-const isPenaltyDay = () => { const d = new Date().getDay(); return d >= 1 && d <= 4; };
-const isFreeDay = () => { const d = new Date().getDay(); return d === 0 || d === 5 || d === 6; };
+const isPenaltyDay = (dateStr) => { const d = new Date(dateStr + "T12:00:00"); return d.getDay() >= 1 && d.getDay() <= 4; };
+const isFreeDay = (dateStr) => { const d = new Date(dateStr + "T12:00:00"); return d.getDay() === 0 || d.getDay() === 5 || d.getDay() === 6; };
 const getDayName = () => ["DOM", "LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB"][new Date().getDay()];
 const getWeekKey = () => {
   const d = new Date(), day = d.getDay(), diff = d.getDate() - day + (day === 0 ? -6 : 1);
@@ -98,6 +98,7 @@ const freshState = () => ({
   lastReset: null, posStreak: 0, negStreak: 0, bestStreak: 0, daysClosed: {},
   totalSessions: 0, totalPenaltyXP: 0, achievements: {},
   diaryEntries: [], weeklyMissions: [], sessionLog: [], intentions: {}, pomoDuration: 25,
+  habitsDoneByDay: {}, roadmapChecked: {},
 });
 
 let audioCtx = null;
@@ -145,8 +146,6 @@ const playSound = (type) => {
   } catch (e) {}
 };
 
-// ─── FIREBASE HELPERS ────────────────────────────────────────────────────────
-
 const loadFromFirebase = async (uid) => {
   try {
     const ref = doc(db, "users", uid);
@@ -155,15 +154,12 @@ const loadFromFirebase = async (uid) => {
   } catch (e) { console.error(e); }
   return freshState();
 };
-
 const saveToFirebase = async (uid, state) => {
   try {
     const ref = doc(db, "users", uid);
     await setDoc(ref, state);
   } catch (e) { console.error(e); }
 };
-
-// ─── STYLES ──────────────────────────────────────────────────────────────────
 
 const css = `
   @import url('https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=Share+Tech+Mono&family=Orbitron:wght@400;700;900&display=swap');
@@ -244,18 +240,22 @@ const css = `
   .h-streak{font-family:'Share Tech Mono',monospace;font-size:8px;color:var(--purple-dim);}
   .h-streak.hot{color:var(--gold);}
   .pen-icon{font-size:8px;color:var(--red);font-family:'Share Tech Mono',monospace;}
-  .h-del{background:none;border:none;cursor:pointer;font-size:12px;color:var(--dim);padding:2px 4px;opacity:0;transition:opacity .2s,color .2s;}
-  .habit:hover .h-del{opacity:1;}
-  .h-del:hover{color:var(--red);}
+  .h-actions{display:flex;gap:2px;flex-shrink:0;}
+  .h-btn{background:none;border:none;cursor:pointer;font-size:11px;color:var(--dim);padding:2px 4px;opacity:0;transition:opacity .2s,color .2s;}
+  .habit:hover .h-btn{opacity:1;}
+  .h-btn:hover{color:var(--blue);}
+  .h-del:hover{color:var(--red) !important;}
   .q-count{font-family:'Orbitron',monospace;font-size:22px;font-weight:900;color:#fff;line-height:1;}
   .q-lbl{font-size:9px;color:var(--dim);letter-spacing:2px;text-transform:uppercase;margin:2px 0 7px;}
   .pen-warn{background:rgba(255,51,85,.06);border:1px solid var(--red-dim);padding:8px 10px;margin-bottom:8px;font-family:'Share Tech Mono',monospace;font-size:9px;color:var(--red);letter-spacing:1px;line-height:1.6;}
   .free-notice{background:rgba(0,255,136,.05);border:1px solid var(--green-dim);padding:8px 10px;margin-bottom:8px;font-family:'Share Tech Mono',monospace;font-size:9px;color:var(--green);letter-spacing:1px;}
+  .day-closed-notice{background:rgba(68,136,255,.05);border:1px solid var(--blue-dim);padding:8px 10px;margin-bottom:8px;font-family:'Share Tech Mono',monospace;font-size:9px;color:var(--blue);letter-spacing:1px;}
   .btn-add{width:100%;padding:8px;background:none;border:1px dashed var(--border);color:var(--dim);font-family:'Rajdhani',sans-serif;font-size:11px;font-weight:600;letter-spacing:2px;text-transform:uppercase;cursor:pointer;transition:all .2s;margin-top:5px;}
   .btn-add:hover{border-color:var(--blue-dim);color:var(--blue);background:rgba(68,136,255,.05);}
   .btn-end{width:100%;padding:9px;background:rgba(255,51,85,.07);border:1px solid var(--red-dim);color:var(--red);font-family:'Rajdhani',sans-serif;font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;cursor:pointer;transition:all .2s;margin-top:5px;}
   .btn-end:hover{background:rgba(255,51,85,.15);border-color:var(--red);}
-  .btn-end.closed{border-color:var(--green-dim);color:var(--green-dim);background:none;cursor:default;}
+  .btn-end.closed{border-color:var(--blue-dim);color:var(--blue);background:rgba(68,136,255,.05);cursor:pointer;}
+  .btn-end.closed:hover{background:rgba(68,136,255,.12);}
   .btn-primary{background:rgba(68,136,255,.12);border:1px solid var(--blue-dim);color:var(--blue);font-family:'Rajdhani',sans-serif;font-size:12px;font-weight:700;letter-spacing:2px;text-transform:uppercase;padding:8px 16px;cursor:pointer;transition:all .2s;}
   .btn-primary:hover{background:rgba(68,136,255,.22);border-color:var(--blue);color:#fff;}
   .btn-cancel{background:none;border:1px solid var(--border);color:var(--dim);font-family:'Rajdhani',sans-serif;font-size:12px;font-weight:600;letter-spacing:2px;text-transform:uppercase;padding:8px 14px;cursor:pointer;transition:all .2s;}
@@ -274,12 +274,24 @@ const css = `
   .log-tx{color:var(--text);line-height:1.5;}
   .xpg{color:var(--gold);}.lvup{color:var(--purple);}.pens{color:var(--red);}.bonx{color:var(--green);}
   .cal{display:grid;grid-template-columns:repeat(7,1fr);gap:2px;margin-top:4px;}
-  .cal-d{aspect-ratio:1;border:1px solid var(--border);background:var(--surface2);display:flex;align-items:center;justify-content:center;font-family:'Share Tech Mono',monospace;font-size:7px;color:var(--dim);}
+  .cal-d{aspect-ratio:1;border:1px solid var(--border);background:var(--surface2);display:flex;align-items:center;justify-content:center;font-family:'Share Tech Mono',monospace;font-size:7px;color:var(--dim);cursor:pointer;transition:all .2s;position:relative;}
+  .cal-d:hover{border-color:var(--blue-dim);color:var(--blue);}
   .cal-d.done{background:rgba(0,255,136,.1);border-color:var(--green-dim);color:var(--green);}
   .cal-d.partial{background:rgba(68,136,255,.07);border-color:var(--blue-dim);color:var(--blue);}
   .cal-d.missed{background:rgba(255,51,85,.06);border-color:var(--red-dim);color:var(--red-dim);}
   .cal-d.today{border-color:var(--blue);}
-  .cal-d.free{opacity:.35;}
+  .cal-d.free{opacity:.5;}
+  .cal-d.selected{border-color:var(--cyan) !important;box-shadow:0 0 6px var(--cyan);}
+  .cal-detail{background:var(--surface2);border:1px solid var(--border);padding:10px 12px;margin-top:8px;animation:mIn .2s ease;}
+  .cal-detail-title{font-family:'Share Tech Mono',monospace;font-size:9px;color:var(--gold-dim);letter-spacing:2px;margin-bottom:8px;}
+  .cal-habit-item{display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid rgba(26,42,94,.5);cursor:pointer;}
+  .cal-habit-item:last-child{border-bottom:none;}
+  .cal-habit-item:hover{background:rgba(68,136,255,.04);}
+  .cal-h-check{width:14px;height:14px;flex-shrink:0;border:1px solid var(--glow);background:var(--surface);display:flex;align-items:center;justify-content:center;font-size:8px;color:var(--green);}
+  .cal-h-check.done{background:rgba(0,255,136,.15);border-color:var(--green-dim);}
+  .cal-h-name{font-size:11px;flex:1;color:var(--text);}
+  .cal-h-name.done{color:var(--green);}
+  .cal-h-xp{font-family:'Share Tech Mono',monospace;font-size:8px;color:var(--gold-dim);}
   .pomo-wrap{text-align:center;padding:10px 0;}
   .pomo-disp{font-family:'Orbitron',monospace;font-size:52px;font-weight:900;color:var(--cyan);line-height:1;letter-spacing:4px;margin:10px 0;transition:color .3s;}
   .pomo-disp.running{color:var(--green);}.pomo-disp.brk{color:var(--gold);}
@@ -339,8 +351,11 @@ const css = `
   .rp-body{margin-top:8px;}
   .rp-dur{font-family:'Share Tech Mono',monospace;font-size:9px;color:var(--gold-dim);margin-bottom:6px;}
   .rp-prog{font-family:'Share Tech Mono',monospace;font-size:9px;color:var(--cyan);margin-bottom:6px;background:rgba(0,212,255,.05);padding:4px 8px;border-left:2px solid var(--cyan-dim);}
-  .rp-item{display:flex;gap:6px;align-items:flex-start;margin-bottom:4px;font-size:11px;color:var(--text);}
-  .rp-item::before{content:'◆';font-size:6px;color:var(--blue);flex-shrink:0;margin-top:4px;}
+  .rp-item{display:flex;gap:6px;align-items:flex-start;margin-bottom:4px;font-size:11px;color:var(--text);cursor:pointer;padding:3px 4px;border-radius:2px;transition:background .15s;}
+  .rp-item:hover{background:rgba(68,136,255,.06);}
+  .rp-item.checked{color:var(--green-dim);text-decoration:line-through;}
+  .rp-item-check{width:12px;height:12px;flex-shrink:0;border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:8px;margin-top:2px;transition:all .2s;}
+  .rp-item.checked .rp-item-check{border-color:var(--green-dim);color:var(--green);background:rgba(0,255,136,.1);}
   .rp-tip{background:rgba(68,136,255,.05);border-left:2px solid var(--blue-dim);padding:6px 10px;margin-top:8px;font-size:11px;color:var(--dim);line-height:1.5;}
   .rp-arrow{color:var(--dim);font-size:10px;}
   .ranks-row{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;}
@@ -350,6 +365,7 @@ const css = `
   @keyframes mIn{from{transform:scale(.95) translateY(-10px);opacity:0;}to{transform:none;opacity:1;}}
   .modal::before{content:'';position:absolute;top:0;left:0;right:0;height:1px;background:linear-gradient(90deg,var(--blue),var(--cyan),transparent);}
   .modal-title{font-family:'Orbitron',monospace;font-size:11px;font-weight:700;color:var(--cyan);letter-spacing:3px;text-transform:uppercase;margin-bottom:14px;}
+  .modal-warn{background:rgba(255,51,85,.07);border:1px solid var(--red-dim);padding:10px 12px;font-family:'Share Tech Mono',monospace;font-size:10px;color:var(--red);letter-spacing:1px;line-height:1.7;margin-bottom:12px;}
   .fg{margin-bottom:10px;}
   .fl{font-size:9px;color:var(--dim);letter-spacing:2px;text-transform:uppercase;display:block;margin-bottom:4px;font-family:'Share Tech Mono',monospace;}
   .fi{width:100%;background:var(--surface2);border:1px solid var(--border);color:var(--text);font-family:'Rajdhani',sans-serif;font-size:13px;font-weight:500;padding:7px 9px;outline:none;transition:border-color .2s;}
@@ -382,17 +398,20 @@ export default function App() {
   const [quoteFade, setQuoteFade] = useState(true);
   const [sysMsg, setSysMsg] = useState(null);
   const [notif, setNotif] = useState(null);
-  const [modal, setModal] = useState(null);
+  const [modal, setModal] = useState(null); // 'habit' | 'weekly' | 'endday'
   const [openPhases, setOpenPhases] = useState(new Set([1]));
   const [pomoState, setPomoState] = useState({ running: false, break: false, remaining: 25*60, duration: 25*60, display: "25:00" });
   const [habitForm, setHabitForm] = useState({ name: "", rank: "C", cat: "🎛", penalizable: "0" });
   const [weeklyForm, setWeeklyForm] = useState({ name: "", desc: "", xp: "250" });
   const [diaryInput, setDiaryInput] = useState("");
   const [intentionInput, setIntentionInput] = useState("");
+  const [selectedCalDay, setSelectedCalDay] = useState(null);
   const pomoRef = useRef(null);
   const notifRef = useRef(null);
   const stateRef = useRef(null);
   const saveTimer = useRef(null);
+  const dragItem = useRef(null);
+  const dragOver = useRef(null);
 
   // ── AUTH ──
   useEffect(() => {
@@ -408,17 +427,16 @@ export default function App() {
         if (!loaded.habits.length) {
           loaded.habits = DEFAULT_HABITS.map((h, i) => ({ ...h, id: Date.now()+i, doneToday: false, streak: 0 }));
         }
+        if (!loaded.habitsDoneByDay) loaded.habitsDoneByDay = {};
+        if (!loaded.roadmapChecked) loaded.roadmapChecked = {};
         setState(loaded);
         stateRef.current = loaded;
-      } else {
-        setState(null);
-      }
+      } else { setState(null); }
       setAuthLoading(false);
     });
     return () => unsub();
   }, []);
 
-  // ── SAVE con debounce ──
   useEffect(() => {
     if (state && user) {
       stateRef.current = state;
@@ -427,7 +445,6 @@ export default function App() {
     }
   }, [state, user]);
 
-  // ── QUOTE ROTATION ──
   useEffect(() => {
     const t = setInterval(() => {
       setQuoteFade(false);
@@ -436,7 +453,6 @@ export default function App() {
     return () => clearInterval(t);
   }, []);
 
-  // ── POMODORO ──
   useEffect(() => {
     if (!pomoState.running) return;
     pomoRef.current = setInterval(() => {
@@ -474,7 +490,6 @@ export default function App() {
     setNotif({ msg, type });
     notifRef.current = setTimeout(() => setNotif(null), dur);
   }, []);
-
   const showSys = useCallback((msg, type) => setSysMsg({ msg, type }), []);
 
   const addLogEntry = (s, html) => {
@@ -492,50 +507,73 @@ export default function App() {
     });
   };
 
-  const toggleHabit = (id) => {
+  // ── TOGGLE HABIT (hoy o día pasado) ──
+  const toggleHabit = (id, dateKey) => {
+    const isToday = !dateKey || dateKey === todayStr();
     setState(prev => {
       const s = { ...prev, habits: prev.habits.map(h => ({ ...h })) };
       const h = s.habits.find(h => h.id===id);
       if (!h) return prev;
-      if (!h.doneToday) {
-        h.doneToday = true; h.streak = (h.streak||0)+1;
-        const xp = XP_MAP[h.rank]||5;
-        const prevXP = s.xp; s.xp += xp; s.totalCompleted = (s.totalCompleted||0)+1;
-        const today = todayStr();
-        s.dailyActivity = { ...s.dailyActivity, [today]: (s.dailyActivity[today]||0)+1 };
-        const wk = getWeekKey(); s.weeklyXP = { ...s.weeklyXP, [wk]: (s.weeklyXP[wk]||0)+xp };
-        addLogEntry(s, `+${xp} XP — ${h.cat} <span class='xpg'>${h.name}</span>`);
-        const pr = getRank(prevXP), nr = getRank(s.xp), pl = getLevel(prevXP), nl = getLevel(s.xp);
-        playSound("complete");
-        if (nr.rank !== pr.rank) {
-          addLogEntry(s, `<span class='lvup'>⬆ RANGO ${nr.rank} — ${nr.title}!</span>`);
-          playSound("rankup");
-          setTimeout(() => showSys(`Cazador. El Sistema reconoce tu ascenso al Rango ${nr.rank}: ${nr.title}.`, "cel"), 300);
-        } else if (nl > pl) {
-          addLogEntry(s, `<span class='lvup'>⬆ NIVEL ${nl} alcanzado!</span>`);
-          showNotif(`⬆ ¡NIVEL ${nl} ALCANZADO!`, "lv", 3000);
+
+      if (isToday) {
+        if (!h.doneToday) {
+          h.doneToday = true; h.streak = (h.streak||0)+1;
+          const xp = XP_MAP[h.rank]||5;
+          const prevXP = s.xp; s.xp += xp; s.totalCompleted = (s.totalCompleted||0)+1;
+          s.dailyActivity = { ...s.dailyActivity, [todayStr()]: (s.dailyActivity[todayStr()]||0)+1 };
+          const wk = getWeekKey(); s.weeklyXP = { ...s.weeklyXP, [wk]: (s.weeklyXP[wk]||0)+xp };
+          // Save to habitsDoneByDay
+          const dayDone = s.habitsDoneByDay[todayStr()] || [];
+          if (!dayDone.includes(id)) s.habitsDoneByDay = { ...s.habitsDoneByDay, [todayStr()]: [...dayDone, id] };
+          addLogEntry(s, `+${xp} XP — ${h.cat} <span class='xpg'>${h.name}</span>`);
+          const pr = getRank(prevXP), nr = getRank(s.xp), pl = getLevel(prevXP), nl = getLevel(s.xp);
+          playSound("complete");
+          if (nr.rank !== pr.rank) {
+            addLogEntry(s, `<span class='lvup'>⬆ RANGO ${nr.rank} — ${nr.title}!</span>`);
+            playSound("rankup");
+            setTimeout(() => showSys(`El Sistema reconoce tu ascenso al Rango ${nr.rank}: ${nr.title}.`, "cel"), 300);
+          } else if (nl > pl) {
+            addLogEntry(s, `<span class='lvup'>⬆ NIVEL ${nl} alcanzado!</span>`);
+            showNotif(`⬆ ¡NIVEL ${nl} ALCANZADO!`, "lv", 3000);
+          } else { showNotif(`+${xp} XP — ${h.name}`, "xp", 1800); }
+          checkAchievementsInState(s);
         } else {
-          showNotif(`+${xp} XP — ${h.name}`, "xp", 1800);
+          h.doneToday = false; h.streak = Math.max(0,(h.streak||1)-1);
+          const xp = XP_MAP[h.rank]||5;
+          s.xp = Math.max(0,s.xp-xp); s.totalCompleted = Math.max(0,(s.totalCompleted||1)-1);
+          s.dailyActivity = { ...s.dailyActivity, [todayStr()]: Math.max(0,(s.dailyActivity[todayStr()]||1)-1) };
+          const dayDone = (s.habitsDoneByDay[todayStr()] || []).filter(i => i !== id);
+          s.habitsDoneByDay = { ...s.habitsDoneByDay, [todayStr()]: dayDone };
+          addLogEntry(s, `Cancelada: ${h.name} (-${xp} XP)`);
         }
-        checkAchievementsInState(s);
       } else {
-        h.doneToday = false; h.streak = Math.max(0,(h.streak||1)-1);
+        // Past day toggle
+        const dayDone = s.habitsDoneByDay[dateKey] || [];
+        const wasDone = dayDone.includes(id);
         const xp = XP_MAP[h.rank]||5;
-        s.xp = Math.max(0,s.xp-xp); s.totalCompleted = Math.max(0,(s.totalCompleted||1)-1);
-        const today = todayStr();
-        s.dailyActivity = { ...s.dailyActivity, [today]: Math.max(0,(s.dailyActivity[today]||1)-1) };
-        addLogEntry(s, `Cancelada: ${h.name} (-${xp} XP)`);
+        if (!wasDone) {
+          s.habitsDoneByDay = { ...s.habitsDoneByDay, [dateKey]: [...dayDone, id] };
+          s.xp += xp; s.totalCompleted = (s.totalCompleted||0)+1;
+          s.dailyActivity = { ...s.dailyActivity, [dateKey]: (s.dailyActivity[dateKey]||0)+1 };
+          addLogEntry(s, `+${xp} XP (retro ${dateKey}) — <span class='xpg'>${h.name}</span>`);
+          showNotif(`+${xp} XP registrado para ${dateKey}`, "xp", 2000);
+        } else {
+          s.habitsDoneByDay = { ...s.habitsDoneByDay, [dateKey]: dayDone.filter(i => i !== id) };
+          s.xp = Math.max(0,s.xp-xp); s.totalCompleted = Math.max(0,(s.totalCompleted||1)-1);
+          s.dailyActivity = { ...s.dailyActivity, [dateKey]: Math.max(0,(s.dailyActivity[dateKey]||1)-1) };
+          addLogEntry(s, `Cancelado retro ${dateKey}: ${h.name} (-${xp} XP)`);
+        }
       }
       return s;
     });
   };
 
+  // ── END DAY (ya no bloquea, solo calcula penalizaciones) ──
   const endDay = () => {
     const today = todayStr();
-    if (state.daysClosed?.[today]) { showNotif("Ya cerraste el día","",2000); return; }
     setState(prev => {
       const s = { ...prev, habits: prev.habits.map(h=>({...h})), daysClosed: { ...prev.daysClosed, [today]: true } };
-      const penDay = isPenaltyDay();
+      const penDay = isPenaltyDay(today);
       const missed = s.habits.filter(h => h.penalizable && !h.doneToday);
       let totalPen = 0;
       if (penDay) {
@@ -557,9 +595,7 @@ export default function App() {
           s.xp += b.xp;
           addLogEntry(s, `<span class='bonx'>⚡ BONUS +${b.xp} XP — ${s.posStreak} días!</span>`);
           setTimeout(() => showSys(b.msg, b.type), 400);
-        } else {
-          addLogEntry(s, `<span class='bonx'>✓ Día completado. Racha: ${s.posStreak}d</span>`);
-        }
+        } else { addLogEntry(s, `<span class='bonx'>✓ Día cerrado. Racha: ${s.posStreak}d</span>`); }
       } else if (penDay) {
         s.negStreak = (s.negStreak||0)+1; s.posStreak = 0;
         const ns = NEG_STREAK.find(x => x.days===s.negStreak)||(s.negStreak>4?{xp:350,msg:`${s.negStreak} días sin misiones clave. Actúa AHORA.`,type:"warning"}:null);
@@ -569,15 +605,14 @@ export default function App() {
           addLogEntry(s, `<span class='pens'>⚠ RACHA NEG. DÍA ${s.negStreak}: -${ns.xp} XP</span>`);
           setTimeout(() => showSys(ns.msg, ns.type), 400);
         }
-      } else {
-        addLogEntry(s, `Día libre cerrado (${getDayName()})`);
-      }
+      } else { addLogEntry(s, `Día libre cerrado (${getDayName()})`); }
       checkAchievementsInState(s);
-      if (penDay && totalPen > 0) setTimeout(() => showNotif(`⚠ Penalización: -${totalPen} XP`,"pen",3500),200);
-      else if (allDone) setTimeout(() => showNotif("◈ ¡Día completado, Cazador!","bon",3000),200);
-      else setTimeout(() => showNotif("Día cerrado.","",2000),200);
+      if (penDay && totalPen > 0) setTimeout(() => showNotif(`⚠ Penalización: -${totalPen} XP`, "pen", 3500), 200);
+      else if (allDone) setTimeout(() => showNotif("◈ ¡Día cerrado, Cazador!", "bon", 3000), 200);
+      else setTimeout(() => showNotif("Día cerrado. Puedes seguir añadiendo hábitos.", "", 2500), 200);
       return s;
     });
+    setModal(null);
   };
 
   const addHabit = () => {
@@ -585,10 +620,9 @@ export default function App() {
     const pen = habitForm.penalizable==="1";
     const penXP = pen ? Math.round(XP_MAP[habitForm.rank]*2.5) : 0;
     const h = { id: Date.now(), name: habitForm.name.trim(), rank: habitForm.rank, cat: habitForm.cat, penalizable: pen, penaltyXP: penXP, doneToday: false, streak: 0 };
-    setState(prev => { const s = { ...prev, habits: [...prev.habits,h] }; addLogEntry(s,`<span class='xpg'>MISIÓN REGISTRADA:</span> ${h.cat} ${h.name}`); return s; });
-    setHabitForm({ name:"",rank:"C",cat:"🎛",penalizable:"0" });
-    setModal(null);
-    showNotif(`◈ Misión: ${h.name}`,"",2000);
+    setState(prev => { const s = { ...prev, habits: [...prev.habits, h] }; addLogEntry(s, `<span class='xpg'>MISIÓN:</span> ${h.cat} ${h.name}`); return s; });
+    setHabitForm({ name:"",rank:"C",cat:"🎛",penalizable:"0" }); setModal(null);
+    showNotif(`◈ Misión: ${h.name}`, "", 2000);
   };
 
   const deleteHabit = (id, e) => {
@@ -597,10 +631,38 @@ export default function App() {
     setState(prev => ({ ...prev, habits: prev.habits.filter(h => h.id!==id) }));
   };
 
+  // ── REORDER ──
+  const moveHabit = (id, dir, e) => {
+    e.stopPropagation();
+    setState(prev => {
+      const habits = [...prev.habits];
+      const idx = habits.findIndex(h => h.id===id);
+      const newIdx = idx + dir;
+      if (newIdx < 0 || newIdx >= habits.length) return prev;
+      [habits[idx], habits[newIdx]] = [habits[newIdx], habits[idx]];
+      return { ...prev, habits };
+    });
+  };
+
+  const onDragStart = (e, id) => { dragItem.current = id; e.dataTransfer.effectAllowed = "move"; };
+  const onDragOver = (e, id) => { e.preventDefault(); dragOver.current = id; };
+  const onDrop = () => {
+    if (dragItem.current === dragOver.current) return;
+    setState(prev => {
+      const habits = [...prev.habits];
+      const from = habits.findIndex(h => h.id===dragItem.current);
+      const to = habits.findIndex(h => h.id===dragOver.current);
+      if (from < 0 || to < 0) return prev;
+      habits.splice(to, 0, habits.splice(from, 1)[0]);
+      return { ...prev, habits };
+    });
+    dragItem.current = null; dragOver.current = null;
+  };
+
   const addWeeklyMission = () => {
     if (!weeklyForm.name.trim()) return;
     const m = { id: Date.now(), name: weeklyForm.name.trim(), desc: weeklyForm.desc.trim(), xp: parseInt(weeklyForm.xp), week: getWeekKey(), done: false };
-    setState(prev => ({ ...prev, weeklyMissions: [...(prev.weeklyMissions||[]),m] }));
+    setState(prev => ({ ...prev, weeklyMissions: [...(prev.weeklyMissions||[]), m] }));
     setWeeklyForm({ name:"",desc:"",xp:"250" }); setModal(null);
   };
 
@@ -612,7 +674,7 @@ export default function App() {
         s.xp += m.xp; s.totalCompleted = (s.totalCompleted||0)+1;
         const wk = getWeekKey(); s.weeklyXP = { ...s.weeklyXP, [wk]: (s.weeklyXP[wk]||0)+m.xp };
         addLogEntry(s, `<span class='xpg'>MISIÓN SEMANAL: +${m.xp} XP — ${m.name}</span>`);
-        playSound("rankup"); showNotif(`+${m.xp} XP — Misión semanal!`,"bon",3000);
+        playSound("rankup"); showNotif(`+${m.xp} XP — Misión semanal!`, "bon", 3000);
       } else {
         s.xp = Math.max(0,s.xp-m.xp);
         addLogEntry(s, `Misión semanal cancelada: ${m.name}`);
@@ -634,6 +696,16 @@ export default function App() {
     showNotif("◈ Intención guardada","",1500);
   };
 
+  // ── ROADMAP ITEM TOGGLE ──
+  const toggleRoadmapItem = (phase, itemIdx) => {
+    const key = `${phase}-${itemIdx}`;
+    setState(prev => {
+      const checked = { ...(prev.roadmapChecked||{}) };
+      checked[key] = !checked[key];
+      return { ...prev, roadmapChecked: checked };
+    });
+  };
+
   const startPomo = () => setPomoState(p => ({ ...p, running: true }));
   const pausePomo = () => { clearInterval(pomoRef.current); setPomoState(p => ({ ...p, running: false })); };
   const resetPomo = () => {
@@ -648,12 +720,7 @@ export default function App() {
     setState(prev => ({ ...prev, pomoDuration: min }));
   };
 
-  // ── LOADING / LOGIN ──
-  if (authLoading) return (
-    <div style={{ background:"#03050f",color:"#4488ff",display:"flex",alignItems:"center",justifyContent:"center",height:"100vh",fontFamily:"monospace",letterSpacing:3 }}>
-      INICIALIZANDO SISTEMA...
-    </div>
-  );
+  if (authLoading) return <div style={{ background:"#03050f",color:"#4488ff",display:"flex",alignItems:"center",justifyContent:"center",height:"100vh",fontFamily:"monospace",letterSpacing:3 }}>INICIALIZANDO SISTEMA...</div>;
 
   if (!user) return (
     <>
@@ -680,8 +747,8 @@ export default function App() {
   const today = todayStr();
   const done = state.habits.filter(h => h.doneToday).length;
   const total = state.habits.length;
-  const penDay = isPenaltyDay();
-  const freeDay = isFreeDay();
+  const penDay = isPenaltyDay(today);
+  const freeDay = isFreeDay(today);
   const dayClosed = !!state.daysClosed?.[today];
   const pendingKey = state.habits.filter(h => h.penalizable && !h.doneToday);
   const totalPending = pendingKey.reduce((s,h) => s+(h.penaltyXP||0),0);
@@ -701,14 +768,17 @@ export default function App() {
           <div className="sh" style={{marginTop:4}}>Intención del día</div>
           {intention?<div className="int-disp">{intention}</div>:<div className="int-disp empty">Sin intención registrada hoy...</div>}
           {freeDay&&<div className="free-notice">◈ DÍA LIBRE — Sin penalizaciones hoy.</div>}
-          {!freeDay&&pendingKey.length>0&&<div className="pen-warn">⚠ MISIONES CLAVE PENDIENTES: {pendingKey.map(h=>h.name).join(" · ")}<br/>Penalización si cierras: -{totalPending} XP</div>}
+          {dayClosed&&<div className="day-closed-notice">◈ Día cerrado — puedes seguir marcando hábitos sin penalizaciones adicionales.</div>}
+          {!freeDay&&!dayClosed&&pendingKey.length>0&&<div className="pen-warn">⚠ MISIONES CLAVE PENDIENTES: {pendingKey.map(h=>h.name).join(" · ")}<br/>Penalización si cierras: -{totalPending} XP</div>}
           {CATS.map(({k,n}) => {
             const ch = state.habits.filter(h => h.cat===k);
             if (!ch.length) return null;
             return <div key={k}>
               <div className="cat-lbl">{k} {n}</div>
-              {ch.map(h => (
-                <div key={h.id} className={`habit ${h.doneToday?"done":""} ${h.penalizable?"key":""}`} onClick={()=>toggleHabit(h.id)}>
+              {ch.map((h,idx) => (
+                <div key={h.id} className={`habit ${h.doneToday?"done":""} ${h.penalizable?"key":""}`}
+                  draggable onDragStart={e=>onDragStart(e,h.id)} onDragOver={e=>onDragOver(e,h.id)} onDrop={onDrop}
+                  onClick={()=>toggleHabit(h.id)}>
                   <div className="h-check">{h.doneToday?"✓":""}</div>
                   <div className="h-info">
                     <div className="h-name">{h.name}</div>
@@ -716,17 +786,21 @@ export default function App() {
                       <span className={`rank-badge r${h.rank}`}>{h.rank}</span>
                       <span className="h-xp">+{XP_MAP[h.rank]} XP</span>
                       <span className={`h-streak ${(h.streak||0)>=7?"hot":""}`}>🔥{h.streak||0}d</span>
-                      {h.penalizable&&penDay&&<span className="pen-icon">⚠-{h.penaltyXP}XP</span>}
+                      {h.penalizable&&penDay&&!dayClosed&&<span className="pen-icon">⚠-{h.penaltyXP}XP</span>}
                     </div>
                   </div>
-                  <button className="h-del" onClick={e=>deleteHabit(h.id,e)}>✕</button>
+                  <div className="h-actions">
+                    <button className="h-btn" title="Subir" onClick={e=>moveHabit(h.id,-1,e)}>▲</button>
+                    <button className="h-btn" title="Bajar" onClick={e=>moveHabit(h.id,1,e)}>▼</button>
+                    <button className="h-btn h-del" title="Eliminar" onClick={e=>deleteHabit(h.id,e)}>✕</button>
+                  </div>
                 </div>
               ))}
             </div>;
           })}
           <button className="btn-add" onClick={()=>setModal("habit")}>+ [ NUEVA MISIÓN ]</button>
-          <button className={`btn-end ${dayClosed?"closed":""}`} onClick={endDay}>
-            {dayClosed?"✓ [ DÍA CERRADO ]":penDay?"⚠ [ CERRAR DÍA ]":"◈ [ CERRAR DÍA — SIN PENALIZACIONES ]"}
+          <button className={`btn-end ${dayClosed?"closed":""}`} onClick={()=>setModal("endday")}>
+            {dayClosed?"✓ [ VOLVER A CERRAR DÍA ]":"⚠ [ CERRAR DÍA ]"}
           </button>
         </div>
       </div>
@@ -744,7 +818,7 @@ export default function App() {
           {!(state.log||[]).length?<div style={{color:"var(--dim)",fontFamily:"monospace",fontSize:9,textAlign:"center",padding:"10px 0"}}>Sistema inicializado...</div>
             :state.log.slice(0,20).map((l,i)=><div key={i} className="log-item"><span className="log-t">{l.t}</span><span className="log-tx" dangerouslySetInnerHTML={{__html:l.html}}/></div>)}
         </div></div>
-        <div className="sh">Actividad — 14 días</div>
+        <div className="sh">Actividad — 14 días (clic para editar)</div>
         <div className="panel">
           <div className="cal">
             {Array.from({length:14},(_,i)=>{
@@ -753,9 +827,31 @@ export default function App() {
               const dw=d.getDay(),isFree=dw===0||dw===5||dw===6;
               const act=state.dailyActivity?.[k]||0,closed=!!state.daysClosed?.[k];
               const cls=act>0&&closed?"done":act>0?"partial":closed&&!isFree?"missed":isFree?"free":"";
-              return <div key={k} className={`cal-d ${cls} ${k===today?"today":""}`}>{n}</div>;
+              const isSelected = selectedCalDay===k;
+              return <div key={k} className={`cal-d ${cls} ${k===today?"today":""} ${isSelected?"selected":""}`}
+                onClick={()=>setSelectedCalDay(isSelected?null:k)}>{n}</div>;
             })}
           </div>
+          {selectedCalDay && (
+            <div className="cal-detail">
+              <div className="cal-detail-title">
+                {new Date(selectedCalDay+"T12:00:00").toLocaleDateString("es-ES",{weekday:"long",day:"numeric",month:"long"})}
+                {selectedCalDay===today?" — HOY":""}
+                {selectedCalDay!==today?" — clic para marcar/desmarcar":""}
+              </div>
+              {state.habits.map(h => {
+                const isDone = selectedCalDay===today ? h.doneToday : (state.habitsDoneByDay?.[selectedCalDay]||[]).includes(h.id);
+                return (
+                  <div key={h.id} className="cal-habit-item" onClick={()=>toggleHabit(h.id, selectedCalDay)}>
+                    <div className={`cal-h-check ${isDone?"done":""}`}>{isDone?"✓":""}</div>
+                    <div className={`cal-h-name ${isDone?"done":""}`}>{h.cat} {h.name}</div>
+                    <span className={`rank-badge r${h.rank}`}>{h.rank}</span>
+                    <div className="cal-h-xp">+{XP_MAP[h.rank]}XP</div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -811,8 +907,9 @@ export default function App() {
     state.habits.forEach(h=>{ if(!catCounts[h.cat])catCounts[h.cat]=0; if(h.doneToday)catCounts[h.cat]++; });
     const maxCat=Math.max(1,...Object.values(catCounts));
     const weekXP=state.weeklyXP?.[wk]||0;
-    const weekDays=Array.from({length:7},(_,i)=>{ const d=new Date(),day=d.getDay(),diff=d.getDate()-day+(day===0?-6:1); d.setDate(diff+i); return d.toISOString().slice(0,10); }).filter(k=>state.dailyActivity?.[k]>0).length;
-    const weekClosed=Array.from({length:7},(_,i)=>{ const d=new Date(),day=d.getDay(),diff=d.getDate()-day+(day===0?-6:1); d.setDate(diff+i); return d.toISOString().slice(0,10); }).filter(k=>state.daysClosed?.[k]).length;
+    const mkDays = (fn) => Array.from({length:7},(_,i)=>{ const d=new Date(),day=d.getDay(),diff=d.getDate()-day+(day===0?-6:1); d.setDate(diff+i); return d.toISOString().slice(0,10); });
+    const weekDays=mkDays().filter(k=>state.dailyActivity?.[k]>0).length;
+    const weekClosed=mkDays().filter(k=>state.daysClosed?.[k]).length;
     return (
       <div className="g2">
         <div>
@@ -904,11 +1001,14 @@ export default function App() {
       <div className="sh">Roadmap — Producción Techno en Ableton</div>
       {ROADMAP.map(p=>{
         const open=openPhases.has(p.phase);
+        const checkedItems = state.roadmapChecked || {};
+        const doneCount = p.items.filter((_,i) => checkedItems[`${p.phase}-${i}`]).length;
         return (
           <div key={p.phase} className={`rp ${p.status==="current"?"cur":""}`}>
             <div className="rp-hdr" onClick={()=>setOpenPhases(prev=>{ const s=new Set(prev); s.has(p.phase)?s.delete(p.phase):s.add(p.phase); return s; })}>
               <div className="rp-num">0{p.phase}</div>
               <div className="rp-title">{p.title}</div>
+              <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:8,color:"var(--gold-dim)",marginRight:6}}>{doneCount}/{p.items.length}</div>
               <div className={`rp-status ${p.status==="current"?"rps-cur":p.status==="done"?"rps-done":"rps-pend"}`}>
                 {p.status==="current"?"EN CURSO":p.status==="done"?"COMPLETADO":"PENDIENTE"}
               </div>
@@ -918,7 +1018,16 @@ export default function App() {
               <div className="rp-body">
                 <div className="rp-dur">⏱ {p.duration}</div>
                 {p.progress&&<div className="rp-prog">▶ {p.progress}</div>}
-                {p.items.map((item,i)=><div key={i} className="rp-item">{item}</div>)}
+                {p.items.map((item,i)=>{
+                  const key=`${p.phase}-${i}`;
+                  const checked=!!checkedItems[key];
+                  return (
+                    <div key={i} className={`rp-item ${checked?"checked":""}`} onClick={()=>toggleRoadmapItem(p.phase,i)}>
+                      <div className="rp-item-check">{checked?"✓":""}</div>
+                      <span>{item}</span>
+                    </div>
+                  );
+                })}
                 <div className="rp-tip">💡 {p.tip}</div>
               </div>
             )}
@@ -963,6 +1072,10 @@ export default function App() {
       </div>
     );
   };
+
+  const today_penDay = isPenaltyDay(today);
+  const pendingKeyForModal = state.habits.filter(h => h.penalizable && !h.doneToday);
+  const totalPendingModal = pendingKeyForModal.reduce((s,h) => s+(h.penaltyXP||0),0);
 
   return (
     <>
@@ -1027,6 +1140,32 @@ export default function App() {
           {tab==="roadmap"&&renderRoadmap()}
           {tab==="stats"&&renderStats()}
         </div>
+
+        {/* MODAL CERRAR DÍA — doble confirmación */}
+        {modal==="endday"&&(
+          <div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(null)}>
+            <div className="modal">
+              <div className="modal-title">⚠ Confirmar cierre de día</div>
+              {today_penDay && pendingKeyForModal.length > 0 ? (
+                <div className="modal-warn">
+                  ¡ATENCIÓN! Tienes misiones clave pendientes:<br/>
+                  {pendingKeyForModal.map(h=>`• ${h.name} (-${h.penaltyXP} XP)`).join("\n")}<br/><br/>
+                  Penalización total: <strong>-{totalPendingModal} XP</strong><br/><br/>
+                  Podrás seguir marcando hábitos después de cerrar, pero las penalizaciones ya se aplicarán.
+                </div>
+              ) : (
+                <div style={{fontFamily:"'Share Tech Mono',monospace",fontSize:10,color:"var(--dim)",marginBottom:12,lineHeight:1.7}}>
+                  {dayClosed ? "El día ya fue cerrado. ¿Quieres volver a procesar el cierre?" : "¿Confirmas el cierre del día? Las penalizaciones se calcularán ahora. Podrás seguir marcando hábitos después."}
+                </div>
+              )}
+              <div style={{display:"flex",gap:7,marginTop:4}}>
+                <button className="btn-end" style={{flex:1,marginTop:0}} onClick={endDay}>[ CONFIRMAR CIERRE ]</button>
+                <button className="btn-cancel" onClick={()=>setModal(null)}>CANCELAR</button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {modal==="habit"&&(
           <div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(null)}>
             <div className="modal">
@@ -1054,6 +1193,7 @@ export default function App() {
             </div>
           </div>
         )}
+
         {modal==="weekly"&&(
           <div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(null)}>
             <div className="modal">
